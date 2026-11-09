@@ -315,6 +315,11 @@ routeflux version
 routeflux tui
 ```
 
+RouteFlux automatically removes health metrics for nodes that are no longer in
+your subscriptions, while retaining metrics for the active node. Existing state
+is filtered when loaded and compacted on the next save to prevent obsolete
+metrics from growing LuCI status responses beyond the router's RPC limit.
+
 ## Examples
 
 Import a raw share link:
