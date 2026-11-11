@@ -1,47 +1,26 @@
-#!/bin/sh
-set -eu
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=90
+STOP=10
 
 BIN="${ROUTEFLUX_XRAY_BINARY:-/usr/bin/xray}"
 CONFIG="${ROUTEFLUX_XRAY_CONFIG:-/etc/xray/config.json}"
-PIDFILE="/var/run/xray.pid"
 LOGFILE="/var/log/xray.log"
 
-start() {
-	stop >/dev/null 2>&1 || true
+start_service() {
 	[ -x "${BIN}" ] || return 1
 	[ -f "${CONFIG}" ] || return 1
-	mkdir -p "$(dirname "${PIDFILE}")" "$(dirname "${LOGFILE}")"
-	"${BIN}" run -config "${CONFIG}" >>"${LOGFILE}" 2>&1 &
-	echo $! > "${PIDFILE}"
-	sleep 1
-	kill -0 "$(cat "${PIDFILE}")" >/dev/null 2>&1
+
+	mkdir -p "$(dirname "${LOGFILE}")"
+
+	procd_open_instance
+	procd_set_param command /bin/sh -c 'exec "$1" run -config "$2" >>"$3" 2>&1' -- "${BIN}" "${CONFIG}" "${LOGFILE}"
+	procd_set_param respawn 3600 3 0
+	procd_set_param file "${CONFIG}"
+	procd_close_instance
 }
 
-stop() {
-	if [ -f "${PIDFILE}" ]; then
-		kill "$(cat "${PIDFILE}")" >/dev/null 2>&1 || true
-		rm -f "${PIDFILE}"
-	fi
+reload_service() {
+	restart
 }
-
-reload() {
-	stop
-	start
-}
-
-status() {
-	if [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" >/dev/null 2>&1; then
-		echo running
-	else
-		echo inactive
-	fi
-}
-
-case "${1:-}" in
-	start) start ;;
-	stop) stop ;;
-	reload|restart) reload ;;
-	status) status ;;
-	enable|disable) exit 0 ;;
-	*) exit 1 ;;
-esac

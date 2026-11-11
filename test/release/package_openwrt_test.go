@@ -1,6 +1,9 @@
 package release_test
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,6 +64,38 @@ func TestPackageOpenWrtFallsBackToTarWhenBSDTarMissing(t *testing.T) {
 
 	if _, err := os.Stat(filepath.Join(repoDir, "dist", "routeflux_1.2.3_x86_64.ipk")); err != nil {
 		t.Fatalf("expected ipk artifact: %v", err)
+	}
+	ipk, err := os.Open(filepath.Join(repoDir, "dist", "routeflux_1.2.3_x86_64.ipk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ipk.Close()
+	compressed, err := gzip.NewReader(ipk)
+	if err != nil {
+		t.Fatalf("OpenWrt IPK must have a gzip/TAR outer container: %v", err)
+	}
+	defer compressed.Close()
+	archive := tar.NewReader(compressed)
+	members := make(map[string]bool)
+	for {
+		header, err := archive.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimPrefix(header.Name, "./")
+		members[name] = true
+		if name == "debian-binary" {
+			data, err := io.ReadAll(archive)
+			if err != nil || string(data) != "2.0\n" {
+				t.Fatal("invalid IPK format marker")
+			}
+		}
+	}
+	if len(members) != 3 || !members["control.tar.gz"] || !members["data.tar.gz"] || !members["debian-binary"] {
+		t.Fatalf("invalid IPK members: %v", members)
 	}
 	if _, err := os.Stat(filepath.Join(repoDir, "dist", "routeflux_1.2.3_x86_64.tar.gz")); err != nil {
 		t.Fatalf("expected tarball artifact: %v", err)

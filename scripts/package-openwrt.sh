@@ -81,6 +81,51 @@ Priority: optional
 Description: RouteFlux OpenWrt subscription proxy manager with LuCI frontend files
 EOF
 
+cat > "${CONTROL_DIR}/preinst" <<'EOF'
+#!/bin/sh
+set -eu
+
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+[ -x /etc/init.d/xray ] || exit 0
+grep -Fq 'PIDFILE="/var/run/xray.pid"' /etc/init.d/xray || exit 0
+grep -Fq 'ROUTEFLUX_XRAY_BINARY' /etc/init.d/xray || exit 0
+legacy_pid="$(cat /var/run/xray.pid 2>/dev/null || true)"
+case "${legacy_pid}" in ''|*[!0-9]*) exit 0 ;; esac
+[ "${legacy_pid}" -gt 1 ] || exit 0
+kill -0 "${legacy_pid}" 2>/dev/null || exit 0
+
+# This root-owned marker survives unpacking and is consumed by postinst.
+umask 077
+printf 'legacy-xray\n' > /var/run/routeflux-ipk-restart-needed
+recover_daemon() {
+	if [ -x /etc/init.d/routeflux ]; then
+		/etc/init.d/routeflux start >/dev/null 2>&1 || true
+	fi
+	rm -f /var/run/routeflux-ipk-restart-needed
+}
+if [ -x /etc/init.d/routeflux ] && ! /etc/init.d/routeflux stop; then
+	echo 'stop RouteFlux before IPK migration failed' >&2
+	recover_daemon
+	exit 1
+fi
+if ! /etc/init.d/xray stop; then
+	echo 'stop legacy Xray before IPK migration failed' >&2
+	recover_daemon
+	exit 1
+fi
+attempt=0
+while kill -0 "${legacy_pid}" 2>/dev/null; do
+	attempt=$((attempt + 1))
+	if [ "${attempt}" -ge 10 ]; then
+		echo 'legacy Xray did not stop; aborting IPK migration' >&2
+		recover_daemon
+		exit 1
+	fi
+	sleep 1
+done
+EOF
+chmod 0755 "${CONTROL_DIR}/preinst"
+
 cat > "${CONTROL_DIR}/postinst" <<'EOF'
 #!/bin/sh
 set -eu
@@ -117,6 +162,18 @@ if [ -z "${IPKG_INSTROOT:-}" ]; then
 	rm -rf /tmp/luci-modulecache
 	/etc/init.d/rpcd reload >/dev/null 2>&1 || true
 	/etc/init.d/uhttpd reload >/dev/null 2>&1 || true
+	if [ ! -f /var/run/routeflux-ipk-restart-needed ] && /etc/init.d/routeflux status >/dev/null 2>&1; then
+		# Retain the intent to restart even if the first configure attempt fails.
+		umask 077
+		printf 'daemon\n' > /var/run/routeflux-ipk-restart-needed
+	fi
+	if [ -f /var/run/routeflux-ipk-restart-needed ]; then
+		if grep -qx 'legacy-xray' /var/run/routeflux-ipk-restart-needed; then
+			/etc/init.d/xray start || { echo 'start Xray after IPK migration failed' >&2; exit 1; }
+		fi
+		/etc/init.d/routeflux restart || /etc/init.d/routeflux start || { echo 'restart RouteFlux after IPK installation failed' >&2; exit 1; }
+		rm -f /var/run/routeflux-ipk-restart-needed
+	fi
 fi
 EOF
 chmod 0755 "${CONTROL_DIR}/postinst"
@@ -153,32 +210,8 @@ create_tarball "${CONTROL_DIR}" "${WORK_DIR}/control.tar.gz"
 create_tarball "${DATA_DIR}" "${WORK_DIR}/data.tar.gz"
 create_tarball "${DATA_DIR}" "${TARBALL_PATH}"
 
-rm -f "${IPK_PATH}"
-printf '!<arch>\n' > "${IPK_PATH}"
-
-write_ar_member() {
-	name="$1"
-	file="$2"
-	size="$(wc -c < "${file}" | tr -d ' ')"
-	timestamp="$(date +%s)"
-
-	printf '%-16s%-12s%-6s%-6s%-8s%-10s`\n' \
-		"${name}/" \
-		"${timestamp}" \
-		"0" \
-		"0" \
-		"100644" \
-		"${size}" >> "${IPK_PATH}"
-	cat "${file}" >> "${IPK_PATH}"
-
-	if [ $((size % 2)) -ne 0 ]; then
-		printf '\n' >> "${IPK_PATH}"
-	fi
-}
-
-write_ar_member "debian-binary" "${WORK_DIR}/debian-binary"
-write_ar_member "control.tar.gz" "${WORK_DIR}/control.tar.gz"
-write_ar_member "data.tar.gz" "${WORK_DIR}/data.tar.gz"
+# OpenWrt opkg reads an outer gzip/TAR archive containing these three files.
+create_tarball "${WORK_DIR}" "${IPK_PATH}"
 
 echo "Created ${IPK_PATH}"
 echo "Created ${TARBALL_PATH}"

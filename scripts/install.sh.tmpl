@@ -255,6 +255,46 @@ run_service_if_present() {
 	"${script}" "${action}" >/dev/null 2>&1 || return 1
 }
 
+# RouteFlux releases before procd used a PID-file service. The old process must
+# be stopped by that old script before replacing it; procd cannot adopt it.
+prepare_xray_service_upgrade() {
+	upgrade_asset="$1"
+	upgrade_dir="$2"
+	tar -tzf "${upgrade_asset}" > "${upgrade_dir}/asset-members" || die "invalid RouteFlux release archive"
+	legacy_service="$(service_path xray)"
+	[ -x "${legacy_service}" ] || return 0
+	grep -Fq 'PIDFILE="/var/run/xray.pid"' "${legacy_service}" || return 0
+	grep -Fq 'ROUTEFLUX_XRAY_BINARY' "${legacy_service}" || return 0
+	new_service_member="$(grep -E '^(\./)?etc/init.d/xray$' "${upgrade_dir}/asset-members" | head -n 1)"
+	[ -n "${new_service_member}" ] || return 0
+	tar -xOzf "${upgrade_asset}" "${new_service_member}" > "${upgrade_dir}/new-xray-service" || die "read replacement Xray service"
+	grep -Eq '^USE_PROCD=1$' "${upgrade_dir}/new-xray-service" || return 0
+	cp "${legacy_service}" "${upgrade_dir}/legacy-xray-service"
+	chmod 0600 "${upgrade_dir}/legacy-xray-service"
+	log "Migrating legacy RouteFlux Xray service to procd"
+	run_service_if_present routeflux stop || die "stop RouteFlux before Xray service migration"
+	if ! run_service_if_present xray stop; then
+		run_service_if_present routeflux start || warn "could not restart RouteFlux after failed Xray stop"
+		die "stop legacy Xray before replacing its service"
+	fi
+	ROUTEFLUX_LEGACY_XRAY_STOPPED=1
+}
+
+restore_legacy_xray_on_failure() {
+	[ "${ROUTEFLUX_LEGACY_XRAY_STOPPED:-0}" = "1" ] || return 0
+	[ "${ROUTEFLUX_INSTALL_SUCCEEDED:-0}" != "1" ] || return 0
+	ROUTEFLUX_LEGACY_XRAY_STOPPED=0
+	warn "restoring legacy Xray service after unsuccessful upgrade"
+	legacy_service="$(service_path xray)"
+	if ! cp "${tmp_dir}/legacy-xray-service" "${legacy_service}"; then
+		warn "could not restore the previous Xray service script"
+		return 0
+	fi
+	chmod 0755 "${legacy_service}" || warn "could not restore Xray service permissions"
+	run_service_if_present xray start || warn "could not restart legacy Xray"
+	run_service_if_present routeflux start || warn "could not restart RouteFlux"
+}
+
 xray_is_ready() {
 	[ -x "$(xray_binary_path)" ] && [ -x "$(service_path xray)" ]
 }
@@ -601,7 +641,8 @@ tmp_dir="${TMPDIR:-/tmp}/routeflux-install.$$"
 asset_path="${tmp_dir}/${asset_name}"
 xray_asset_path="${tmp_dir}/${xray_asset_name}"
 mkdir -p "${tmp_dir}"
-trap 'rm -rf "${tmp_dir}"' EXIT HUP INT TERM
+trap 'restore_legacy_xray_on_failure; rm -rf "${tmp_dir}"' EXIT
+trap 'exit 1' HUP INT TERM
 ROUTEFLUX_INSTALL_MANIFEST_TMP="${tmp_dir}/install-manifest.txt"
 if [ -f "$(install_manifest_path)" ]; then
 	cp "$(install_manifest_path)" "${ROUTEFLUX_INSTALL_MANIFEST_TMP}"
@@ -629,6 +670,8 @@ install_zapret_bundle "${resolved_arch}" "${tmp_dir}"
 log "Downloading RouteFlux release asset"
 download_file "${asset_url}" "${asset_path}"
 
+prepare_xray_service_upgrade "${asset_path}" "${tmp_dir}"
+
 log "Extracting files into ${ROUTEFLUX_INSTALL_ROOT}"
 mkdir -p "${ROUTEFLUX_INSTALL_ROOT}"
 tar -xzf "${asset_path}" -C "${ROUTEFLUX_INSTALL_ROOT}"
@@ -650,7 +693,8 @@ else
 	(sleep 2 && run_service_if_present rpcd reload) >/dev/null 2>&1 &
 fi
 run_service_if_present routeflux enable || true
-run_service_if_present routeflux restart || run_service_if_present routeflux start || true
+run_service_if_present routeflux restart || run_service_if_present routeflux start || die "start RouteFlux after installation"
+ROUTEFLUX_INSTALL_SUCCEEDED=1
 
 log "RouteFlux installed successfully"
 log "Open LuCI: Services -> RouteFlux"

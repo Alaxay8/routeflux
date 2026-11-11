@@ -601,7 +601,7 @@ func runInstallScriptWithEnv(
 	return stdout.String(), stderr.String(), err
 }
 
-func writeTestTarball(t *testing.T, path string) {
+func writeTestTarball(t *testing.T, path string, xrayService ...string) {
 	t.Helper()
 
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -625,8 +625,15 @@ func writeTestTarball(t *testing.T, path string) {
 		t.Fatalf("read routeflux cron helper: %v", err)
 	}
 
+	if len(xrayService) > 0 {
+		addTarFile(t, tw, "./etc/init.d/xray", 0755, xrayService[0])
+	}
 	addTarFile(t, tw, "./usr/bin/routeflux", 0o755, "#!/bin/sh\nprintf 'routeflux stub\\n'\n")
-	addTarFile(t, tw, "./etc/init.d/routeflux", 0o755, "#!/bin/sh\nset -eu\nprintf '%s:%s\\n' \"$(basename \"$0\")\" \"${1:-}\" >> \"${ROUTEFLUX_TEST_SERVICE_LOG:?}\"\n")
+	routefluxService := "#!/bin/sh\nset -eu\nprintf '%s:%s\\n' \"$(basename \"$0\")\" \"${1:-}\" >> \"${ROUTEFLUX_TEST_SERVICE_LOG:?}\"\n"
+	if len(xrayService) > 1 {
+		routefluxService = xrayService[1]
+	}
+	addTarFile(t, tw, "./etc/init.d/routeflux", 0755, routefluxService)
 	addTarFile(t, tw, "./usr/libexec/routeflux-cron", 0o755, string(cronHelper))
 	addTarFile(t, tw, "./www/luci-static/resources/view/routeflux/overview.js", 0o644, "'use strict';\n")
 }
