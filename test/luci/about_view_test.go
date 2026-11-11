@@ -107,8 +107,10 @@ func TestAboutViewFormatsBuildDateAndSimplifiesWhatsNew(t *testing.T) {
 		"function formatBuildDate(value)",
 		"routefluxUI.renderSummaryCard(_('Build Date'), formattedBuildDate)",
 		"var versionText = 'RouteFlux ' + version + '\\nCommit: ' + commit + '\\nBuilt: ' + formattedBuildDate;",
-		"Local & LAN Proxy Mode",
-		"Documentation & Architecture Flow",
+		"Encrypted XHTTP Connections",
+		"Reliable Status & Metrics",
+		"Safer Configuration Updates",
+		"Supervised Xray Recovery",
 		"routeflux-about-update-card-docs",
 		"About intentionally keeps destructive maintenance actions out of LuCI.",
 	} {
@@ -118,6 +120,9 @@ func TestAboutViewFormatsBuildDateAndSimplifiesWhatsNew(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{
+		"Fast Node Switching & Timeout Prevention",
+		"Local & LAN Proxy Mode",
+		"Documentation & Architecture Flow",
 		"Subscription expiration date is now shown",
 		"Update RouteFlux from LuCI",
 		"Bypass mode and target bundles",

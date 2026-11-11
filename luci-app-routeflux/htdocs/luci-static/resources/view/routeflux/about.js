@@ -9,18 +9,23 @@ var routefluxSelfUpdateHelper = '/usr/libexec/routeflux-self-update';
 var whatsNewEntries = [
 	{
 		kind: _('Fix'),
-		title: _('Fast Node Switching & Timeout Prevention'),
-		summary: _('Optimized node switching by eliminating redundant firewall and dnsmasq reloads, and increased LuCI RPC timeout to 60s')
+		title: _('Encrypted XHTTP Connections'),
+		summary: _('VLESS Encryption and XHTTP settings now survive link and JSON imports, including stream-one mode, padding, and nested options. Reimport older JSON profiles to restore previously lost settings.')
+	},
+	{
+		kind: _('Fix'),
+		title: _('Reliable Status & Metrics'),
+		summary: _('Obsolete node metrics are removed automatically when runtime state is loaded or saved, keeping LuCI status responses small while preserving current nodes and the active connection.')
+	},
+	{
+		kind: _('Fix'),
+		title: _('Safer Configuration Updates'),
+		summary: _('Xray validates candidate configurations before activation. Rejected settings leave the working connection intact, with clearer errors that protect sensitive connection details.')
 	},
 	{
 		kind: _('New'),
-		title: _('Local & LAN Proxy Mode'),
-		summary: _('Added dedicated SOCKS5 and HTTP proxy endpoints with configurable LAN access in Settings and CLI')
-	},
-	{
-		kind: _('Docs'),
-		title: _('Documentation & Architecture Flow'),
-		summary: _('Updated guides and added high-resolution system architecture flowcharts in English and Russian')
+		title: _('Supervised Xray Recovery'),
+		summary: _('OpenWrt supervises Xray and restarts it after a crash. Installation and upgrade handling also supports migration from the previous service script.')
 	}
 ];
 
@@ -170,7 +175,7 @@ return view.extend({
 	showWhatsNewModal: function() {
 		var body = [
 			E('p', { 'class': 'routeflux-modal-help' }, [
-				_('Recent user-facing changes in the simplified LuCI experience.')
+				_('Highlights of the upcoming RouteFlux release.')
 			]),
 			E('div', { 'class': 'routeflux-overview-grid routeflux-about-update-grid' }, whatsNewEntries.map(renderWhatsNewCard))
 		];

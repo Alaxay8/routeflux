@@ -320,6 +320,13 @@ your subscriptions, while retaining metrics for the active node. Existing state
 is filtered when loaded and compacted on the next save to prevent obsolete
 metrics from growing LuCI status responses beyond the router's RPC limit.
 
+XHTTP imports preserve `mode`, `host`, `path`, padding, and nested `extra` settings.
+Previously imported links recover these settings from their stored query parameters.
+Reimport older JSON profiles if their XHTTP settings were discarded by an earlier
+release. Configurations are validated by the installed Xray before activation;
+VLESS Encryption requires a runtime that supports the supplied parameters.
+Import failures identify the affected line and cause without echoing credentials.
+
 ## Examples
 
 Import a raw share link:
@@ -574,14 +581,46 @@ OpenWrt integration suite:
 make test-integration
 ```
 
-### Local proxy integration tests
-
-With Xray installed and available on `PATH`, run the HTTP CONNECT, SOCKS5 TCP,
-and SOCKS5 UDP tests against local Xray and echo servers:
+Run the release audit in a disposable OpenWrt/QEMU VM:
 
 ```bash
-ROUTEFLUX_RUN_XRAY_INTEGRATION=1 go test ./internal/backend/xray -run TestProxyProtocolsIntegration -v
+make test-openwrt-audit
 ```
+
+The audit checks encrypted XHTTP via the real CLI, rpcd status with historical
+metrics, procd crash recovery, reload, rejection of invalid configs, a legacy
+PID-file service upgrade through the installer and IPK, live daemon replacement
+on IPK reinstall, and reboot restore. It requires QEMU, SSH/SCP, and network
+access to install guest packages.
+Use `ROUTEFLUX_OPENWRT_XRAY_BIN` to supply a Linux x86-64 Xray binary. The
+standard browser suite accesses the guest through an SSH tunnel and requires
+Chrome or Chromium; set `ROUTEFLUX_OPENWRT_BROWSER_BIN` if it is not discovered
+automatically.
+
+### Local proxy integration tests
+
+Build the pinned Xray version for your current platform and run the local
+integration suite (requires Git and network access for build dependencies):
+
+```bash
+make test-xray-integration
+```
+
+CI and release workflows run this check before publishing artifacts. The suite
+also verifies that an incorrect encryption key or disabled encryption cannot
+reach the local target.
+
+With Xray installed and available on `PATH`, run the HTTP CONNECT, SOCKS5 TCP,
+SOCKS5 UDP, and VLESS Encryption over XHTTP tests against local servers:
+
+```bash
+ROUTEFLUX_RUN_XRAY_INTEGRATION=1 go test ./internal/backend/xray -run 'TestProxyProtocolsIntegration|TestVLESSEncryptionXHTTPIntegration' -v
+```
+
+Use Xray `v26.7.28`, the version pinned by the build script, for the encryption
+test. Set `ROUTEFLUX_XRAY_BINARY` to select a specific executable. Explicitly
+enabled integration tests fail if the executable is missing or incompatible.
+The encryption test generates keys locally and never contacts a provider server.
 
 LuCI proxy behavior tests run with `go test ./test/luci` when Node.js is on `PATH`.
 
