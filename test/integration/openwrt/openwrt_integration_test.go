@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +22,8 @@ import (
 const (
 	openWrtVersion             = "24.10.5"
 	openWrtImageURL            = "https://downloads.openwrt.org/releases/24.10.5/targets/x86/64/openwrt-24.10.5-x86-64-generic-ext4-combined.img.gz"
-	xrayVersion                = "v26.2.6"
-	xrayLinuxAMD64URL          = "https://github.com/XTLS/Xray-core/releases/download/v26.2.6/Xray-linux-64.zip"
+	xrayVersion                = "v26.7.28"
+	xrayLinuxAMD64URL          = "https://github.com/XTLS/Xray-core/releases/download/" + xrayVersion + "/Xray-linux-64.zip"
 	integrationRawVLESSFixture = "vless://11111111-1111-1111-1111-111111111111@203.0.113.10:443?encryption=none&security=tls&sni=edge.example.com&type=ws&path=%2Fproxy&host=cdn.example.com#OpenWrt%20Integration"
 	routefluxRemoteBinary      = "/usr/bin/routeflux"
 	xrayRemoteBinary           = "/usr/bin/xray"
@@ -31,7 +32,7 @@ const (
 	xrayRemoteConfigDir        = "/etc/xray"
 	luciTestPassword           = "routeflux-smoke"
 	consoleLoginPrompt         = "login:"
-	consoleRootPrompt          = "root@"
+	consoleRootPrompt          = ":~# "
 	openWrtBootTimeout         = 10 * time.Minute
 	sshRetryDelay              = 2 * time.Second
 	sshRetryAttempts           = 5
@@ -54,19 +55,35 @@ func TestOpenWrtEndToEnd(t *testing.T) {
 		t.Fatalf("create integration harness: %v", err)
 	}
 	defer harness.Close()
+	defer func() {
+		if t.Failed() {
+			diagnosticCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			output, err := harness.sshOutput(diagnosticCtx, "ps; logread | tail -60; /usr/bin/routeflux --json status")
+			t.Logf("guest failure diagnostics (error=%v):\n%s", err, output)
+		}
+	}()
 
 	if err := harness.Start(ctx); err != nil {
 		t.Fatalf("start OpenWrt VM: %v", err)
 	}
+	t.Log("Guest booted and SSH is ready")
 	if err := harness.InstallLuCI(ctx); err != nil {
 		t.Fatalf("install LuCI: %v", err)
 	}
+	// The fixture copies files directly, so provision the routing dependencies
+	// that the production installer normally installs.
+	if err := harness.sshCommand(ctx, "opkg install kmod-nft-tproxy && { opkg install dnsmasq-full || { opkg remove dnsmasq && opkg install dnsmasq-full; }; } && /etc/init.d/dnsmasq restart"); err != nil {
+		t.Fatalf("install routing prerequisites: %v", err)
+	}
+	t.Log("LuCI and routing prerequisites installed")
 	if err := harness.InstallRouteFlux(ctx); err != nil {
 		t.Fatalf("install routeflux: %v", err)
 	}
 	if err := harness.InstallXray(ctx); err != nil {
 		t.Fatalf("install xray: %v", err)
 	}
+	t.Log("RouteFlux and bundled Xray installed")
 	if err := harness.AssertLuCISubscriptionsPage(ctx, "RouteFlux - Subscriptions", "Add Subscription", "No subscriptions imported yet."); err != nil {
 		t.Fatalf("browser smoke subscriptions empty state: %v", err)
 	}
@@ -78,9 +95,10 @@ func TestOpenWrtEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add subscription: %v", err)
 	}
-	if err := harness.AssertLuCISubscriptionsPage(ctx, "RouteFlux - Subscriptions", "Imported Subscription", "Profile 1", "Connect Auto", subID); err != nil {
+	if err := harness.AssertLuCISubscriptionsPage(ctx, "RouteFlux - Subscriptions", "Server List", "OpenWrt Integration", "Connect Auto", "203.0.113.10:443"); err != nil {
 		t.Fatalf("browser smoke subscriptions populated state: %v", err)
 	}
+	t.Log("LuCI empty, routing, and populated subscription pages passed")
 	if err := harness.Connect(ctx, subID, nodeID); err != nil {
 		t.Fatalf("connect routeflux: %v", err)
 	}
@@ -96,7 +114,7 @@ func TestOpenWrtEndToEnd(t *testing.T) {
 	if err := harness.EnableFirewallTargets(ctx, "1.1.1.1"); err != nil {
 		t.Fatalf("enable firewall targets: %v", err)
 	}
-	if err := harness.AssertFirewallTableContains(ctx, "ip daddr @target_v4"); err != nil {
+	if err := harness.AssertFirewallTableContains(ctx, "ip daddr @proxy_target_v4"); err != nil {
 		t.Fatalf("assert firewall table: %v", err)
 	}
 	if err := harness.EnableFirewallAntiTargets(ctx, "youtube.com"); err != nil {
@@ -111,6 +129,7 @@ func TestOpenWrtEndToEnd(t *testing.T) {
 		}
 	}
 
+	t.Log("Proxy, DNS, and transparent-routing checks passed")
 	if err := harness.RebootAndWait(ctx); err != nil {
 		t.Fatalf("reboot and wait: %v", err)
 	}
@@ -130,19 +149,21 @@ func TestOpenWrtEndToEnd(t *testing.T) {
 }
 
 type openWRTHarness struct {
-	t             *testing.T
-	repoRoot      string
-	workDir       string
-	cacheDir      string
-	sshPort       int
-	httpPort      int
-	qemuImagePath string
-	routefluxBin  string
-	xrayBin       string
-	sshKeyPath    string
-	qemuCmd       *exec.Cmd
-	console       *consoleLog
-	consoleStdin  io.WriteCloser
+	t              *testing.T
+	repoRoot       string
+	workDir        string
+	cacheDir       string
+	sshPort        int
+	httpPort       int
+	qemuImagePath  string
+	routefluxBin   string
+	xrayBin        string
+	sshKeyPath     string
+	qemuCmd        *exec.Cmd
+	console        *consoleLog
+	consoleStdin   io.WriteCloser
+	luciTunnel     *exec.Cmd
+	luciTunnelPort int
 }
 
 func newOpenWRTHarness(t *testing.T) (*openWRTHarness, error) {
@@ -212,6 +233,9 @@ func (h *openWRTHarness) Start(ctx context.Context) error {
 	cmd := exec.CommandContext(ctx, qemuPath,
 		"-accel", "tcg",
 		"-m", "512",
+		// Supply entropy for Dropbear host-key generation on first boot.
+		"-object", "rng-random,id=rng0,filename=/dev/urandom",
+		"-device", "virtio-rng-pci,rng=rng0",
 		"-display", "none",
 		"-monitor", "none",
 		"-serial", "stdio",
@@ -241,7 +265,13 @@ func (h *openWRTHarness) Start(ctx context.Context) error {
 		return fmt.Errorf("wait for initial OpenWrt console shell: %w", err)
 	}
 
-	if err := h.ConsoleCommand(bootCtx, "/etc/init.d/firewall stop"); err != nil {
+	// The serial shell appears before first-boot network configuration and
+	// service initialization finish. Wait for both objects before changing UCI.
+	if err := h.ConsoleCommand(bootCtx, "ubus -t 30 wait_for service network.interface.lan"); err != nil {
+		return err
+	}
+
+	if err := h.ConsoleCommand(bootCtx, "if [ -x /etc/init.d/firewall ]; then /etc/init.d/firewall stop; fi"); err != nil {
 		return err
 	}
 	if err := h.ConsoleCommand(bootCtx, "mkdir -p /etc/dropbear"); err != nil {
@@ -263,16 +293,16 @@ func (h *openWRTHarness) Start(ctx context.Context) error {
 	if err := h.ConsoleCommand(bootCtx, "uci set network.lan.proto='dhcp'"); err != nil {
 		return err
 	}
-	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.ipaddr"); err != nil {
+	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.ipaddr || true"); err != nil {
 		return err
 	}
-	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.netmask"); err != nil {
+	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.netmask || true"); err != nil {
 		return err
 	}
-	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.gateway"); err != nil {
+	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.gateway || true"); err != nil {
 		return err
 	}
-	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.dns"); err != nil {
+	if err := h.ConsoleCommand(bootCtx, "uci -q delete network.lan.dns || true"); err != nil {
 		return err
 	}
 	if err := h.ConsoleCommand(bootCtx, "uci commit network"); err != nil {
@@ -281,15 +311,43 @@ func (h *openWRTHarness) Start(ctx context.Context) error {
 	if err := h.ConsoleCommand(bootCtx, "service network restart"); err != nil {
 		return err
 	}
-	if err := h.ConsoleCommand(bootCtx, "sleep 5"); err != nil {
-		return err
-	}
 	if err := h.ConsoleCommand(bootCtx, "/etc/init.d/dropbear restart"); err != nil {
 		return err
 	}
 
 	if err := h.waitForSSH(bootCtx); err != nil {
 		return err
+	}
+	// Browser traffic uses an SSH channel to the guest's HTTP server. This
+	// isolates it from resets observed on direct QEMU HTTP host forwarding.
+	tunnelPort, err := freeTCPPort()
+	if err != nil {
+		return err
+	}
+	tunnel := exec.CommandContext(ctx, "ssh", "-N", "-L", fmt.Sprintf("127.0.0.1:%d:127.0.0.1:80", tunnelPort),
+		"-i", h.sshKeyPath, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ExitOnForwardFailure=yes",
+		"-o", "LogLevel=ERROR", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+		"-p", fmt.Sprint(h.sshPort), "root@127.0.0.1")
+	if err := tunnel.Start(); err != nil {
+		return fmt.Errorf("start LuCI SSH tunnel: %w", err)
+	}
+	h.luciTunnel = tunnel
+	h.luciTunnelPort = tunnelPort
+	readyCtx, cancelReady := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelReady()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		connection, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", tunnelPort), time.Second)
+		if err == nil {
+			_ = connection.Close()
+			break
+		}
+		select {
+		case <-readyCtx.Done():
+			return fmt.Errorf("wait for LuCI SSH tunnel: %w", readyCtx.Err())
+		case <-ticker.C:
+		}
 	}
 	return nil
 }
@@ -512,41 +570,41 @@ func (h *openWRTHarness) AssertFirewallTableRemoved(ctx context.Context) error {
 }
 
 func (h *openWRTHarness) RebootAndWait(ctx context.Context) error {
-	rebootStart := h.console.Len()
-	_ = h.sshCommand(ctx, routefluxRemoteService+" start")
-	_ = h.sshCommand(ctx, "sync")
-	_ = h.sshCommand(ctx, "reboot")
+	before, err := h.sshOutput(ctx, "cat /proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return err
+	}
+	if err := h.sshCommand(ctx, "sync"); err != nil {
+		return err
+	}
 
-	downCtx, cancelDown := context.WithTimeout(ctx, 90*time.Second)
-	defer cancelDown()
+	// Reboot is not idempotent. Send it once, then observe the new kernel boot
+	// instead of retrying a command whose SSH connection normally disappears.
+	issueCtx, cancelIssue := context.WithTimeout(ctx, 30*time.Second)
+	command := exec.CommandContext(issueCtx, "ssh", "-i", h.sshKeyPath,
+		"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "LogLevel=ERROR",
+		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+		"-p", fmt.Sprint(h.sshPort), "root@127.0.0.1", "reboot")
+	_, rebootErr := command.CombinedOutput()
+	cancelIssue()
+
+	pollCtx, cancelPoll := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelPoll()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	var lastErr error
 	for {
-		if downCtx.Err() != nil {
-			return fmt.Errorf("wait for OpenWrt reboot shutdown: %w", downCtx.Err())
+		after, err := h.sshOutput(pollCtx, "cat /proc/sys/kernel/random/boot_id")
+		if err == nil && strings.TrimSpace(string(after)) != "" && strings.TrimSpace(string(after)) != strings.TrimSpace(string(before)) {
+			return nil
 		}
-		if err := h.sshCommand(downCtx, "true"); err != nil {
-			break
+		lastErr = err
+		select {
+		case <-pollCtx.Done():
+			return fmt.Errorf("wait for a new OpenWrt boot: %w; last SSH error: %v; reboot command error: %v", pollCtx.Err(), lastErr, rebootErr)
+		case <-ticker.C:
 		}
-		time.Sleep(2 * time.Second)
 	}
-
-	upCtx, cancelUp := context.WithTimeout(ctx, 5*time.Minute)
-	defer cancelUp()
-	if err := h.ensureConsoleRoot(upCtx, rebootStart); err != nil {
-		return fmt.Errorf("wait for reboot console shell: %w", err)
-	}
-	if err := h.ConsoleCommand(upCtx, "service network restart"); err != nil {
-		return err
-	}
-	if err := h.ConsoleCommand(upCtx, "sleep 5"); err != nil {
-		return err
-	}
-	if err := h.ConsoleCommand(upCtx, "/etc/init.d/dropbear restart"); err != nil {
-		return err
-	}
-	if err := h.waitForSSH(upCtx); err != nil {
-		return fmt.Errorf("%w\nconsole tail:\n%s", err, tail(h.console.SliceFrom(rebootStart), 4000))
-	}
-	return nil
 }
 
 func (h *openWRTHarness) AssertRouteFluxRestore(ctx context.Context, firewallNeedle string) error {
@@ -587,13 +645,15 @@ func (h *openWRTHarness) AssertRouteFluxRestore(ctx context.Context, firewallNee
 }
 
 func (h *openWRTHarness) ConsoleCommand(ctx context.Context, command string) error {
-	marker := "__ROUTEFLUX_DONE__"
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
 	start := h.console.Len()
-	if _, err := io.WriteString(h.consoleStdin, command+"; printf '"+marker+"\\n'\n"); err != nil {
+	marker := fmt.Sprintf("__ROUTEFLUX_DONE_%d__", start)
+	if _, err := io.WriteString(h.consoleStdin, "\n"+command+"; routeflux_command_status=$?; printf '\\n%s:%s\\n' "+shellQuote(marker)+" \"$routeflux_command_status\"\n"); err != nil {
 		return fmt.Errorf("write console command %q: %w", command, err)
 	}
-	if err := h.console.WaitFor(ctx, start, marker); err != nil {
-		return fmt.Errorf("run console command %q: %w", command, err)
+	if err := h.console.waitForCommand(ctx, start, marker); err != nil {
+		return fmt.Errorf("run console command %q: %w; console tail: %s", command, err, tail(h.console.SliceFrom(start), 1000))
 	}
 	return nil
 }
@@ -610,8 +670,17 @@ func (h *openWRTHarness) ensureConsoleRoot(ctx context.Context, offset int) erro
 	if _, err := io.WriteString(h.consoleStdin, "root\n"); err != nil {
 		return fmt.Errorf("log into OpenWrt console: %w", err)
 	}
-	if err := h.console.WaitFor(ctx, loginStart, consoleRootPrompt); err != nil {
-		return fmt.Errorf("wait for OpenWrt shell prompt: %w", err)
+	if err := h.console.WaitForAny(ctx, loginStart, consoleRootPrompt, "Password:"); err != nil {
+		return fmt.Errorf("wait for OpenWrt login response: %w", err)
+	}
+	if !strings.Contains(h.console.SliceFrom(loginStart), consoleRootPrompt) {
+		passwordStart := h.console.Len()
+		if _, err := io.WriteString(h.consoleStdin, luciTestPassword+"\n"); err != nil {
+			return fmt.Errorf("authenticate OpenWrt console: %w", err)
+		}
+		if err := h.console.WaitFor(ctx, passwordStart, consoleRootPrompt); err != nil {
+			return fmt.Errorf("wait for authenticated OpenWrt shell: %w", err)
+		}
 	}
 	return nil
 }
@@ -737,6 +806,10 @@ func (h *openWRTHarness) scpFile(ctx context.Context, localPath, remotePath stri
 }
 
 func (h *openWRTHarness) Close() {
+	if h.luciTunnel != nil && h.luciTunnel.Process != nil {
+		_ = h.luciTunnel.Process.Kill()
+		_ = h.luciTunnel.Wait()
+	}
 	if h.consoleStdin != nil {
 		_ = h.consoleStdin.Close()
 	}
@@ -747,8 +820,9 @@ func (h *openWRTHarness) Close() {
 }
 
 type consoleLog struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu      sync.Mutex
+	buf     bytes.Buffer
+	changed chan struct{}
 }
 
 func newConsoleLog(reader io.Reader) *consoleLog {
@@ -762,7 +836,43 @@ func newConsoleLog(reader io.Reader) *consoleLog {
 func (c *consoleLog) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.buf.Write(p)
+	n, err := c.buf.Write(p)
+	if c.changed != nil {
+		close(c.changed)
+	}
+	c.changed = make(chan struct{})
+	return n, err
+}
+
+// waitForCommand matches an actual result line, never the terminal echo of
+// the submitted command, and waits on writes rather than arbitrary sleeps.
+func (c *consoleLog) waitForCommand(ctx context.Context, offset int, marker string) error {
+	completion := regexp.MustCompile(`(?:\r?\n)` + regexp.QuoteMeta(marker) + `:(\d+)\r?\n`)
+	for {
+		c.mu.Lock()
+		if c.changed == nil {
+			c.changed = make(chan struct{})
+		}
+		changed := c.changed
+		output := string(c.buf.Bytes()[offset:])
+		c.mu.Unlock()
+		if match := completion.FindStringSubmatchIndex(output); match != nil {
+			status := output[match[2]:match[3]]
+			if status != "0" {
+				return fmt.Errorf("command exited with status %s", status)
+			}
+			// Ash can print the result before its next interactive prompt.
+			// Sending input during that transition can lose the first byte.
+			if strings.Contains(output[match[1]:], consoleRootPrompt) {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for command result: %w", ctx.Err())
+		case <-changed:
+		}
+	}
 }
 
 func (c *consoleLog) Len() int {
@@ -857,6 +967,10 @@ func ensureOpenWrtImage(cacheDir, workDir string) (string, error) {
 }
 
 func ensureXrayLinuxAMD64(cacheDir string) (string, error) {
+	if binary := os.Getenv("ROUTEFLUX_OPENWRT_XRAY_BIN"); binary != "" {
+		return binary, nil
+	}
+	cacheDir = filepath.Join(cacheDir, xrayVersion)
 	zipPath := filepath.Join(cacheDir, filepath.Base(xrayLinuxAMD64URL))
 	binaryPath := filepath.Join(cacheDir, "xray-linux-64", "xray")
 

@@ -126,3 +126,14 @@ func TestBrowserCookieParamsUsesPageURLAndPath(t *testing.T) {
 		t.Fatal("expected cookie to stay HTTPOnly")
 	}
 }
+
+func TestRenderedTextIgnoresCSSCaseButRequiresContent(t *testing.T) {
+	body := "ROUTING MODE\nOnly Selected Devices\nSystem DNS"
+	if !containsAllText(body, []string{"Routing Mode", "System DNS"}) {
+		t.Fatal("presentation case was treated as missing content")
+	}
+	missing := missingText(body, []string{"Routing Mode", "Keep Direct"})
+	if len(missing) != 1 || missing[0] != "Keep Direct" {
+		t.Fatalf("missing content was not detected: %v", missing)
+	}
+}

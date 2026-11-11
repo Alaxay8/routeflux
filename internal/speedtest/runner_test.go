@@ -92,6 +92,8 @@ func TestTransferDownloadWindowUsesParallelWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("transfer download: %v", err)
 	}
+	// Client workers can finish before the server handlers observe cancellation.
+	server.Close()
 	if total <= 0 {
 		t.Fatalf("expected positive downloaded bytes, got %d", total)
 	}
@@ -129,7 +131,11 @@ func TestTransferUploadWindowUsesParallelWorkers(t *testing.T) {
 		}()
 		n, err := io.Copy(io.Discard, r.Body)
 		if err != nil {
-			t.Fatalf("read upload body: %v", err)
+			// The transfer window intentionally cancels in-flight uploads.
+			if !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, context.Canceled) {
+				t.Errorf("read upload body: %v", err)
+				return
+			}
 		}
 		mu.Lock()
 		uploaded += n
@@ -153,6 +159,8 @@ func TestTransferUploadWindowUsesParallelWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("transfer upload: %v", err)
 	}
+	// Join server handlers before inspecting their shared counters.
+	server.Close()
 	if total <= 0 {
 		t.Fatalf("expected positive uploaded bytes, got %d", total)
 	}

@@ -39,6 +39,7 @@ var browserCandidates = []string{
 	"/usr/bin/google-chrome",
 	"/usr/local/bin/chrome",
 	"/snap/bin/chromium",
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 	"chrome",
 }
 
@@ -74,6 +75,7 @@ func (h *openWRTHarness) AssertLuCISubscriptionsPage(ctx context.Context, expect
 	}
 
 	var runtimeErrors []string
+	var networkErrors []string
 	var runtimeMu sync.Mutex
 	chromedp.ListenTarget(smokeCtx, func(ev any) {
 		switch e := ev.(type) {
@@ -91,6 +93,13 @@ func (h *openWRTHarness) AssertLuCISubscriptionsPage(ctx context.Context, expect
 			runtimeMu.Lock()
 			runtimeErrors = append(runtimeErrors, details)
 			runtimeMu.Unlock()
+			cancelSmoke()
+		case *network.EventLoadingFailed:
+			runtimeMu.Lock()
+			if len(networkErrors) < 10 {
+				networkErrors = append(networkErrors, string(e.Type)+": "+e.ErrorText)
+			}
+			runtimeMu.Unlock()
 		}
 	})
 
@@ -101,9 +110,15 @@ func (h *openWRTHarness) AssertLuCISubscriptionsPage(ctx context.Context, expect
 		setBrowserCookies(h.luciURL("/cgi-bin/luci/"), sessionCookies),
 		chromedp.Navigate(h.luciURL("/cgi-bin/luci/admin/services/routeflux/subscriptions")),
 		chromedp.WaitReady(`body`, chromedp.ByQuery),
+		waitForRenderedSubscriptionsPage([]string{"RouteFlux - Subscriptions", "Add Subscription"}, &snapshot),
+		// Node rows are inside collapsed details sections in the current UI.
+		chromedp.Evaluate(`document.querySelectorAll("details.routeflux-node-details:not([open]) > summary").forEach(summary => summary.click())`, nil),
 		waitForRenderedSubscriptionsPage(expectedTexts, &snapshot),
 	); err != nil {
-		return fmt.Errorf("browser smoke subscriptions page: %w", err)
+		runtimeMu.Lock()
+		details := strings.Join(runtimeErrors, "; ") + "; failed requests: " + strings.Join(networkErrors, "; ")
+		runtimeMu.Unlock()
+		return fmt.Errorf("browser smoke subscriptions page: %w; JavaScript exceptions: %s", err, details)
 	}
 
 	runtimeMu.Lock()
@@ -147,6 +162,7 @@ func (h *openWRTHarness) AssertLuCIRoutingPage(ctx context.Context, expectedText
 	}
 
 	var runtimeErrors []string
+	var networkErrors []string
 	var runtimeMu sync.Mutex
 	chromedp.ListenTarget(smokeCtx, func(ev any) {
 		switch e := ev.(type) {
@@ -164,6 +180,13 @@ func (h *openWRTHarness) AssertLuCIRoutingPage(ctx context.Context, expectedText
 			runtimeMu.Lock()
 			runtimeErrors = append(runtimeErrors, details)
 			runtimeMu.Unlock()
+			cancelSmoke()
+		case *network.EventLoadingFailed:
+			runtimeMu.Lock()
+			if len(networkErrors) < 10 {
+				networkErrors = append(networkErrors, string(e.Type)+": "+e.ErrorText)
+			}
+			runtimeMu.Unlock()
 		}
 	})
 
@@ -174,9 +197,16 @@ func (h *openWRTHarness) AssertLuCIRoutingPage(ctx context.Context, expectedText
 		setBrowserCookies(h.luciURL("/cgi-bin/luci/"), sessionCookies),
 		chromedp.Navigate(h.luciURL("/cgi-bin/luci/admin/services/routeflux/firewall")),
 		chromedp.WaitReady(`body`, chromedp.ByQuery),
+		waitForRenderedRoutingPage([]string{"Routing Mode", "Only Selected Devices", "System DNS"}, &snapshot),
+		// Keep Direct is conditional on selecting the Bypass editor. Changing
+		// this draft does not apply routing settings to the VM.
+		chromedp.Click(`label:has(input[name="routeflux-routing-mode"][value="bypass"])`, chromedp.ByQuery),
 		waitForRenderedRoutingPage(expectedTexts, &snapshot),
 	); err != nil {
-		return fmt.Errorf("browser smoke routing page: %w", err)
+		runtimeMu.Lock()
+		details := strings.Join(runtimeErrors, "; ") + "; failed requests: " + strings.Join(networkErrors, "; ")
+		runtimeMu.Unlock()
+		return fmt.Errorf("browser smoke routing page: %w; JavaScript exceptions: %s", err, details)
 	}
 
 	runtimeMu.Lock()
@@ -369,7 +399,7 @@ func waitForRenderedSubscriptionsPage(expectedTexts []string, snapshot *luciPage
 						readySince = time.Now()
 					}
 					if time.Since(readySince) >= 10*time.Second {
-						return fmt.Errorf("subscriptions page rendered but missing expected text %v; url=%s title=%q body=%q", missingText(current.BodyText, expectedTexts), current.URL, current.Title, summarizeForError(current.BodyText, 320))
+						return fmt.Errorf("subscriptions page rendered but missing expected text %v; url=%s title=%q body=%q", missingText(current.BodyText, expectedTexts), current.URL, current.Title, summarizeForError(current.BodyText, 2400))
 					}
 				} else {
 					readySince = time.Time{}
@@ -432,7 +462,7 @@ func waitForRenderedRoutingPage(expectedTexts []string, snapshot *luciPageSnapsh
 						readySince = time.Now()
 					}
 					if time.Since(readySince) >= 10*time.Second {
-						return fmt.Errorf("routing page rendered but missing expected text %v; url=%s title=%q body=%q", missingText(current.BodyText, expectedTexts), current.URL, current.Title, summarizeForError(current.BodyText, 320))
+						return fmt.Errorf("routing page rendered but missing expected text %v; url=%s title=%q body=%q", missingText(current.BodyText, expectedTexts), current.URL, current.Title, summarizeForError(current.BodyText, 2400))
 					}
 				} else {
 					readySince = time.Time{}
@@ -463,6 +493,9 @@ func waitForRenderedRoutingPage(expectedTexts []string, snapshot *luciPageSnapsh
 }
 
 func (h *openWRTHarness) luciURL(path string) string {
+	if h.luciTunnelPort != 0 {
+		return fmt.Sprintf("http://127.0.0.1:%d%s", h.luciTunnelPort, path)
+	}
 	return fmt.Sprintf("http://127.0.0.1:%d%s", h.httpPort, path)
 }
 
@@ -536,18 +569,14 @@ func captureLuCIPageSnapshot(snapshot *luciPageSnapshot) chromedp.Action {
 }
 
 func containsAllText(body string, expectedTexts []string) bool {
-	for _, expected := range expectedTexts {
-		if !strings.Contains(body, expected) {
-			return false
-		}
-	}
-	return true
+	return len(missingText(body, expectedTexts)) == 0
 }
 
 func missingText(body string, expectedTexts []string) []string {
 	missing := make([]string, 0, len(expectedTexts))
+	rendered := strings.ToLower(body)
 	for _, expected := range expectedTexts {
-		if !strings.Contains(body, expected) {
+		if !strings.Contains(rendered, strings.ToLower(expected)) {
 			missing = append(missing, expected)
 		}
 	}
