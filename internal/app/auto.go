@@ -38,7 +38,10 @@ func (s *Service) runAutoHealthCheck(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load state: %w", err)
 	}
-	state := s.mergeAutoHealthState(persistedState)
+	state, err := s.mergeAutoHealthState(persistedState)
+	if err != nil {
+		return err
+	}
 	if state.ZapretTest.Active {
 		return nil
 	}

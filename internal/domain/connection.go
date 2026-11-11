@@ -55,3 +55,26 @@ func DefaultRuntimeState() RuntimeState {
 		Health:          make(map[string]NodeHealth),
 	}
 }
+
+// RetainCurrentMetrics copies metrics for the current inventory and active node.
+// It does not mutate maps shared with a caller or an in-memory health cache.
+func (state RuntimeState) RetainCurrentMetrics(subscriptions []Subscription) RuntimeState {
+	health := make(map[string]NodeHealth)
+	refresh := make(map[string]time.Time)
+	for _, sub := range subscriptions {
+		if at, ok := state.LastRefreshAt[sub.ID]; ok {
+			refresh[sub.ID] = at
+		}
+		for _, node := range sub.Nodes {
+			if metric, ok := state.Health[node.ID]; ok {
+				health[node.ID] = metric
+			}
+		}
+	}
+	if metric, ok := state.Health[state.ActiveNodeID]; ok {
+		health[state.ActiveNodeID] = metric
+	}
+	state.Health = health
+	state.LastRefreshAt = refresh
+	return state
+}

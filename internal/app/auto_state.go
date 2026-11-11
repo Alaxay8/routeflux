@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/Alaxay8/routeflux/internal/domain"
@@ -32,7 +33,7 @@ func (s *Service) loadStateWithAutoHealthCache() (domain.RuntimeState, error) {
 		return domain.RuntimeState{}, err
 	}
 
-	return s.mergeAutoHealthState(state), nil
+	return s.mergeAutoHealthState(state)
 }
 
 func (s *Service) saveState(state domain.RuntimeState) error {
@@ -43,21 +44,26 @@ func (s *Service) saveState(state domain.RuntimeState) error {
 	return nil
 }
 
-func (s *Service) mergeAutoHealthState(state domain.RuntimeState) domain.RuntimeState {
+func (s *Service) mergeAutoHealthState(state domain.RuntimeState) (domain.RuntimeState, error) {
 	if s == nil {
-		return state
+		return state, nil
 	}
 
 	s.autoHealthStateMu.Lock()
-	defer s.autoHealthStateMu.Unlock()
 
 	if s.autoHealthState == nil || !s.autoHealthState.key.matches(state) {
-		return state
+		s.autoHealthStateMu.Unlock()
+		return state, nil
 	}
 
 	state.Health = cloneHealthMap(s.autoHealthState.health)
 	state.LastFailureReason = s.autoHealthState.lastFailureReason
-	return state
+	s.autoHealthStateMu.Unlock()
+	subscriptions, err := s.store.LoadSubscriptions()
+	if err != nil {
+		return domain.RuntimeState{}, fmt.Errorf("load subscriptions for cached state cleanup: %w", err)
+	}
+	return state.RetainCurrentMetrics(subscriptions), nil
 }
 
 func (s *Service) rememberAutoHealthState(state domain.RuntimeState, persisted bool) {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/Alaxay8/routeflux/internal/domain"
 )
@@ -52,22 +51,5 @@ func (s *FileStore) pruneObsoleteMetrics(state domain.RuntimeState) (domain.Runt
 	if err != nil {
 		return domain.RuntimeState{}, fmt.Errorf("load subscriptions for state cleanup: %w", err)
 	}
-	health := make(map[string]domain.NodeHealth)
-	refresh := make(map[string]time.Time)
-	for _, sub := range subscriptions {
-		if at, ok := state.LastRefreshAt[sub.ID]; ok {
-			refresh[sub.ID] = at
-		}
-		for _, node := range sub.Nodes {
-			if metric, ok := state.Health[node.ID]; ok {
-				health[node.ID] = metric
-			}
-		}
-	}
-	if metric, ok := state.Health[state.ActiveNodeID]; ok {
-		health[state.ActiveNodeID] = metric
-	}
-	state.Health = health
-	state.LastRefreshAt = refresh
-	return state, nil
+	return state.RetainCurrentMetrics(subscriptions), nil
 }
