@@ -12,6 +12,12 @@ import (
 func ParseVLESS(raw, provider string) (domain.Node, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
+		// url.Error includes the complete input URL, including credentials.
+		if parseErr, ok := err.(*url.Error); ok {
+			safeErr := *parseErr
+			safeErr.URL = "[redacted]"
+			err = &safeErr
+		}
 		return domain.Node{}, fmt.Errorf("parse vless link: %w", err)
 	}
 

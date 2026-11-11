@@ -35,7 +35,9 @@ else
 	)
 fi
 
-if command -v upx >/dev/null 2>&1; then
+if [ "${XRAY_COMPRESS:-1}" = "0" ]; then
+	echo "Skipping Xray compression"
+elif command -v upx >/dev/null 2>&1; then
 	echo "Compressing xray binary with UPX..."
 	upx -9 "${OUTPUT_DIR}/xray"
 else

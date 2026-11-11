@@ -374,3 +374,41 @@ func assertPerm(t *testing.T, path string, want os.FileMode) {
 		t.Fatalf("unexpected mode for %s: got %o want %o", path, got, want)
 	}
 }
+
+func TestXHTTPValidationFailurePreservesWorkingRuntime(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	live := []byte(`{"working":true}`)
+	if err := os.WriteFile(path, live, 0600); err != nil {
+		t.Fatal(err)
+	}
+	controller := &scriptedController{}
+	runtime := NewRuntimeBackend(path, controller)
+	runtime.tester = CommandTester{BinaryPath: writeExecutable(t, filepath.Join(dir, "xray"), "#!/bin/sh\necho 'unsupported encryption mlkem768x25519plus.native.0rtt.test-key'\nexit 1\n")}
+	request := testConfigRequest()
+	request.Nodes[0].Transport = "xhttp"
+	request.Nodes[0].Encryption = "mlkem768x25519plus.native.0rtt.test-key"
+	err := runtime.ApplyConfig(context.Background(), request)
+	if err == nil || !strings.Contains(err.Error(), "installed Xray") {
+		t.Fatalf("expected compatibility context: %v", err)
+	}
+	if strings.Contains(err.Error(), request.Nodes[0].Encryption) {
+		t.Fatal("leaked encryption parameters")
+	}
+	if !errors.Is(err, backend.ErrConfigValidation) {
+		t.Fatal("validation rejection lost its pre-activation classification")
+	}
+	if controller.reloadCalls != 0 {
+		t.Fatal("reloaded rejected config")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(live) {
+		t.Fatal("overwrote working config")
+	}
+	if _, err := os.Stat(path + ".last-known-good"); !os.IsNotExist(err) {
+		t.Fatal("changed backup before validation")
+	}
+}

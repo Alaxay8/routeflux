@@ -2,9 +2,14 @@ package backend
 
 import (
 	"context"
+	"errors"
 
 	"github.com/Alaxay8/routeflux/internal/domain"
 )
+
+// ErrConfigValidation means a candidate was rejected before the active runtime
+// or its configuration was changed. Callers must preserve an existing connection.
+var ErrConfigValidation = errors.New("backend configuration rejected before activation")
 
 // ConfigRequest defines the inputs required to build a backend config.
 type ConfigRequest struct {

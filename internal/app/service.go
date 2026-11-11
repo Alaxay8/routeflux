@@ -3001,11 +3001,6 @@ func (s *Service) applyNodeSelection(ctx context.Context, sub domain.Subscriptio
 	if err != nil {
 		return fmt.Errorf("prepare runtime dns settings: %w", err)
 	}
-	if state.ActiveTransport == domain.TransportModeZapret && s.zapret != nil {
-		if err := s.zapret.Disable(ctx); err != nil {
-			return fmt.Errorf("disable zapret: %w", err)
-		}
-	}
 
 	resolvedNode, err := s.resolveNodeAddress(ctx, node)
 	if err != nil {
@@ -3040,6 +3035,14 @@ func (s *Service) applyNodeSelection(ctx context.Context, sub domain.Subscriptio
 			}
 			s.logWarn("backend egress verification failed (ignored)", "subscription", sub.ID, "node", node.ID, "mode", mode, "error", err.Error())
 			_ = s.persistVerificationFailureHealth(node.ID, reason, s.healthFailureThreshold())
+		}
+	}
+
+	// Keep fallback transport available until the new backend passes validation
+	// and verification; a rejected candidate must not disconnect it.
+	if state.ActiveTransport == domain.TransportModeZapret && s.zapret != nil {
+		if err := s.zapret.Disable(ctx); err != nil {
+			return s.handlePostApplyVerificationFailure(ctx, sub, node, mode, opts, rollbackSnapshot, "disable zapret fallback: "+err.Error(), fmt.Errorf("disable zapret fallback: %w", err))
 		}
 	}
 
@@ -3113,6 +3116,14 @@ func selectionOptionsForState(state domain.RuntimeState) applyNodeSelectionOptio
 }
 
 func (s *Service) handleNodeSelectionFailure(ctx context.Context, sub domain.Subscription, node domain.Node, mode domain.SelectionMode, opts applyNodeSelectionOptions, reason string, err error) error {
+	if errors.Is(err, backend.ErrConfigValidation) {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			if persistErr := s.persistVerificationFailureHealth(node.ID, reason, s.healthFailureThreshold()); persistErr != nil {
+				return errors.Join(err, fmt.Errorf("persist rejected candidate health: %w", persistErr))
+			}
+		}
+		return err
+	}
 	if !opts.persistFailure {
 		return err
 	}

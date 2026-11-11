@@ -628,10 +628,11 @@ func outboundForNode(node domain.Node) (xrayCommonOutbound, error) {
 			"serviceName": node.Path,
 		}
 	case "xhttp":
-		stream["xhttpSettings"] = map[string]any{
-			"path": node.Path,
-			"host": node.Host,
+		settings, err := node.ResolvedXHTTPSettings()
+		if err != nil {
+			return xrayCommonOutbound{}, err
 		}
+		stream["xhttpSettings"] = settings
 	}
 
 	switch node.Protocol {

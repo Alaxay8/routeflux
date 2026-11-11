@@ -85,12 +85,12 @@ func TestOutboundForNodeSupportsVMessAndTrojan(t *testing.T) {
 	if streamSettings["network"] != "xhttp" {
 		t.Fatalf("unexpected network: %v", streamSettings["network"])
 	}
-	xhttpSettings, ok := streamSettings["xhttpSettings"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected xhttpSettings map, got %T", streamSettings["xhttpSettings"])
+	xhttpSettings, err := json.Marshal(streamSettings["xhttpSettings"])
+	if err != nil {
+		t.Fatal(err)
 	}
-	if xhttpSettings["path"] != "/xhttp-path" || xhttpSettings["host"] != "cdn.example.com" {
-		t.Fatalf("unexpected xhttpSettings: %+v", xhttpSettings)
+	if !jsonEqual(t, xhttpSettings, []byte(`{"host":"cdn.example.com","path":"/xhttp-path"}`)) {
+		t.Fatalf("unexpected xhttpSettings: %s", xhttpSettings)
 	}
 
 	vmessOutbound, err := outboundForNode(domain.Node{

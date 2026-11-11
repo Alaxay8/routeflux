@@ -29,3 +29,6 @@ jobs:
 
       - name: Enforce runtime coverage gate
         run: make coverage-runtime
+
+      - name: Validate encrypted XHTTP with pinned Xray
+        run: make test-xray-integration

@@ -3,6 +3,7 @@ package domain
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -54,6 +55,8 @@ type Node struct {
 	Remark         string            `json:"remark"`
 	RawQuery       string            `json:"raw_query"`
 	Extras         map[string]string `json:"extras"`
+
+	XHTTPSettings map[string]json.RawMessage `json:"xhttp_settings,omitempty"`
 }
 
 // StableNodeID derives a deterministic ID from the node identity.

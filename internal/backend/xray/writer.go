@@ -68,12 +68,12 @@ func (b RuntimeBackend) GenerateConfig(req backend.ConfigRequest) ([]byte, error
 func (b RuntimeBackend) ApplyConfig(ctx context.Context, req backend.ConfigRequest) error {
 	rendered, err := b.GenerateConfig(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", backend.ErrConfigValidation, err)
 	}
 	b.logInfo("validate xray config", "config_path", b.writer.Path)
 	if err := b.validateConfig(ctx, rendered); err != nil {
 		b.logWarn("xray config validation failed", "config_path", b.writer.Path, "error", err.Error())
-		return err
+		return fmt.Errorf("%w: %w", backend.ErrConfigValidation, err)
 	}
 	b.logInfo("xray config validated", "config_path", b.writer.Path)
 

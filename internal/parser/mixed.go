@@ -36,7 +36,7 @@ func ParseNodes(input, provider string) ([]domain.Node, error) {
 	lines := strings.Split(trimmed, "\n")
 	nodes := make([]domain.Node, 0, len(lines))
 	var lastErr error
-	for _, line := range lines {
+	for index, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -44,7 +44,7 @@ func ParseNodes(input, provider string) ([]domain.Node, error) {
 
 		node, err := parseSingleNode(line, provider)
 		if err != nil {
-			lastErr = fmt.Errorf("parse subscription line %q: %w", line, err)
+			lastErr = fmt.Errorf("parse subscription line %d: %w", index+1, err)
 			continue
 		}
 

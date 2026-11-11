@@ -56,9 +56,10 @@ type xrayDirectEndpointSettings struct {
 }
 
 type xrayStreamSettings struct {
-	Network     string `json:"network"`
-	Security    string `json:"security"`
-	TLSSettings struct {
+	XHTTPSettings map[string]json.RawMessage `json:"xhttpSettings"`
+	Network       string                     `json:"network"`
+	Security      string                     `json:"security"`
+	TLSSettings   struct {
 		ServerName    string   `json:"serverName"`
 		ALPN          []string `json:"alpn"`
 		Fingerprint   string   `json:"fingerprint"`
@@ -327,6 +328,7 @@ func parseJSONOutbound(raw json.RawMessage, provider, defaultLabel string) (doma
 			Host:        stream.WSSettings.Headers["Host"],
 			Extras:      extras,
 		}
+		node.XHTTPSettings = stream.XHTTPSettings
 		return normalizeNode(node, provider)
 	case "vmess":
 		address, port, user, err := parseJSONVNextEndpoint(outbound.Settings)
@@ -356,6 +358,7 @@ func parseJSONOutbound(raw json.RawMessage, provider, defaultLabel string) (doma
 			Host:        stream.WSSettings.Headers["Host"],
 			Extras:      extras,
 		}
+		node.XHTTPSettings = stream.XHTTPSettings
 		return normalizeNode(node, provider)
 	case "trojan":
 		server, err := parseJSONTrojanServer(outbound.Settings)
@@ -385,6 +388,7 @@ func parseJSONOutbound(raw json.RawMessage, provider, defaultLabel string) (doma
 			Host:        stream.WSSettings.Headers["Host"],
 			Extras:      extras,
 		}
+		node.XHTTPSettings = stream.XHTTPSettings
 		return normalizeNode(node, provider)
 	case "hysteria", "hysteria2":
 		var settings xrayHysteriaOutboundSettings
@@ -440,6 +444,7 @@ func parseJSONOutbound(raw json.RawMessage, provider, defaultLabel string) (doma
 			Transport:   firstNonEmpty(stream.Network, "hysteria"),
 			Extras:      extras,
 		}
+		node.XHTTPSettings = stream.XHTTPSettings
 		return normalizeNode(node, provider)
 	default:
 		return domain.Node{}, errUnsupportedJSONOutbound

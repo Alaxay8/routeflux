@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,18 @@ func normalizeNode(node domain.Node, provider string) (domain.Node, error) {
 		node.Transport = "udp"
 	} else if node.Transport == "" {
 		node.Transport = "tcp"
+	}
+	if node.Transport == "xhttp" {
+		settings, err := node.ResolvedXHTTPSettings()
+		if err != nil {
+			return domain.Node{}, err
+		}
+		node.XHTTPSettings = settings
+		for key, target := range map[string]*string{"host": &node.Host, "path": &node.Path} {
+			if err := json.Unmarshal(settings[key], target); err != nil {
+				return domain.Node{}, fmt.Errorf("invalid XHTTP %s", key)
+			}
+		}
 	}
 	if node.Extras == nil {
 		node.Extras = map[string]string{}

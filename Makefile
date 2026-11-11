@@ -10,7 +10,7 @@ LDFLAGS := -s -w \
 	-X github.com/Alaxay8/routeflux/internal/buildinfo.Commit=$(COMMIT) \
 	-X github.com/Alaxay8/routeflux/internal/buildinfo.BuildDate=$(BUILD_DATE)
 
-.PHONY: build test test-verbose coverage coverage-runtime lint test-integration build-openwrt build-openwrt-x86_64 build-openwrt-aarch64_cortex-a53 package-openwrt package-release fmt
+.PHONY: build test test-verbose coverage coverage-runtime lint test-integration build-openwrt build-openwrt-x86_64 build-openwrt-aarch64_cortex-a53 package-openwrt package-release fmt test-xray-integration test-openwrt-audit
 
 build:
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BUILD_DIR)/$(APP_NAME) ./cmd/routeflux
@@ -55,10 +55,21 @@ build-openwrt-x86_64:
 build-openwrt-aarch64_cortex-a53:
 	VERSION=$(VERSION) OUTPUT_DIR=bin/openwrt/aarch64_cortex-a53 GOARCH=arm64 ./scripts/build-openwrt.sh
 
+test-xray-integration:
+	XRAY_COMPRESS=0 OUTPUT_DIR="$(CURDIR)/bin/xray/integration" GOOS="$$(go env GOOS)" GOARCH="$$(go env GOARCH)" ./scripts/build-xray.sh
+	ROUTEFLUX_RUN_XRAY_INTEGRATION=1 \
+	ROUTEFLUX_XRAY_BINARY="$(CURDIR)/bin/xray/integration/xray" \
+	go test -count=1 -v ./internal/backend/xray -run 'TestProxyProtocolsIntegration|TestVLESSEncryptionXHTTPIntegration'
+
+test-openwrt-audit: build-openwrt-x86_64
+	ROUTEFLUX_RUN_OPENWRT_AUDIT=1 \
+	ROUTEFLUX_OPENWRT_ROUTEFLUX_BIN=$(CURDIR)/bin/openwrt/x86_64/routeflux \
+	go test -timeout=20m -count=1 -v ./test/integration/openwrt -run TestOpenWrtReleaseAudit
+
 test-integration: build-openwrt-x86_64
 	ROUTEFLUX_RUN_OPENWRT_INTEGRATION=1 \
 	ROUTEFLUX_OPENWRT_ROUTEFLUX_BIN=$(CURDIR)/bin/openwrt/x86_64/routeflux \
-	go test -count=1 -v ./test/integration/openwrt
+	go test -timeout=25m -count=1 -v ./test/integration/openwrt
 
 package-openwrt: build-openwrt
 	VERSION=$(VERSION) ARCH=$(PACKAGE_ARCH) ./scripts/package-openwrt.sh
