@@ -111,6 +111,7 @@ func TestAboutViewFormatsBuildDateAndSimplifiesWhatsNew(t *testing.T) {
 		"Reliable Status & Metrics",
 		"Safer Configuration Updates",
 		"Supervised Xray Recovery",
+		"Highlights of this RouteFlux release.",
 		"routeflux-about-update-card-docs",
 		"About intentionally keeps destructive maintenance actions out of LuCI.",
 	} {
@@ -120,6 +121,7 @@ func TestAboutViewFormatsBuildDateAndSimplifiesWhatsNew(t *testing.T) {
 	}
 
 	for _, forbidden := range []string{
+		"Highlights of the upcoming RouteFlux release.",
 		"Fast Node Switching & Timeout Prevention",
 		"Local & LAN Proxy Mode",
 		"Documentation & Architecture Flow",

@@ -25,7 +25,7 @@ var whatsNewEntries = [
 	{
 		kind: _('New'),
 		title: _('Supervised Xray Recovery'),
-		summary: _('OpenWrt supervises Xray and restarts it after a crash. Installation and upgrade handling also supports migration from the previous service script.')
+		summary: _('OpenWrt supervises Xray and restarts it after a crash. Upgrades seamlessly migrate from the previous service script.')
 	}
 ];
 
@@ -175,7 +175,7 @@ return view.extend({
 	showWhatsNewModal: function() {
 		var body = [
 			E('p', { 'class': 'routeflux-modal-help' }, [
-				_('Highlights of the upcoming RouteFlux release.')
+				_('Highlights of this RouteFlux release.')
 			]),
 			E('div', { 'class': 'routeflux-overview-grid routeflux-about-update-grid' }, whatsNewEntries.map(renderWhatsNewCard))
 		];
