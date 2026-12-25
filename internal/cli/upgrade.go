@@ -82,7 +82,7 @@ func runUpgrade(cmd *cobra.Command, jsonOutput bool) error {
 		ScriptPath: routefluxUpgradeInstallerPath,
 	}
 
-	downloadOutput, err := runUpgradeCommand(ctx, cmd, jsonOutput, "wget", "-O", routefluxUpgradeInstallerPath, routefluxLatestInstallScriptURL)
+	downloadOutput, err := downloadUpgradeInstaller(ctx, cmd, jsonOutput, routefluxUpgradeInstallerPath, routefluxLatestInstallScriptURL)
 	if err != nil {
 		return fmt.Errorf("download latest installer: %w", err)
 	}
@@ -99,6 +99,33 @@ func runUpgrade(cmd *cobra.Command, jsonOutput bool) error {
 	}
 
 	return printOutput(cmd, false, nil, "Upgrade completed using the latest release installer.")
+}
+
+func downloadUpgradeInstaller(ctx context.Context, cmd *cobra.Command, jsonOutput bool, destination, url string) (string, error) {
+	var curlErr error
+	if _, err := exec.LookPath("curl"); err == nil {
+		out, err := runUpgradeCommand(ctx, cmd, jsonOutput, "curl", "-fsSL", "--connect-timeout", "15", "--max-time", "60", "-o", destination, url)
+		if err == nil {
+			return out, nil
+		}
+		curlErr = err
+	}
+
+	if _, err := exec.LookPath("wget"); err == nil {
+		out, err := runUpgradeCommand(ctx, cmd, jsonOutput, "wget", "-O", destination, url)
+		if err == nil {
+			return out, nil
+		}
+		if curlErr != nil {
+			return out, fmt.Errorf("curl failed (%v); wget failed: %w", curlErr, err)
+		}
+		return out, err
+	}
+
+	if curlErr != nil {
+		return "", curlErr
+	}
+	return "", fmt.Errorf("neither curl nor wget found in PATH")
 }
 
 func runUpgradeCommand(ctx context.Context, cmd *cobra.Command, jsonOutput bool, name string, args ...string) (string, error) {

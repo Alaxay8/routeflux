@@ -152,12 +152,20 @@ return view.extend({
 			return Promise.resolve();
 
 		L.env.rpctimeout = Math.max(Number(L.env.rpctimeout) || 0, 180);
-		ui.showIndicator();
+		ui.showModal(_('Updating RouteFlux'), [
+			E('p', { 'class': 'spinning' }, [
+				_('Downloading and installing the latest RouteFlux release. Please wait...')
+			])
+		]);
 
 		return this.execHelper(routefluxSelfUpdateHelper).then(function(res) {
-			ui.hideIndicator();
+			ui.hideModal();
 			var status = extractSelfUpdateStatus(res.stdout);
 			var message = stripSelfUpdateStatus(res.stdout);
+
+			if (status !== 'updated' && status !== 'up-to-date') {
+				throw new Error(message || _('Update failed. Check router connectivity or run the installer over SSH.'));
+			}
 
 			ui.addNotification(null, notificationParagraph(message || _('Upgrade completed. Reloading the page...')), 'info');
 			if (status !== 'up-to-date') {
@@ -166,7 +174,7 @@ return view.extend({
 				}, 1500);
 			}
 		}).catch(function(err) {
-			ui.hideIndicator();
+			ui.hideModal();
 			ui.addNotification(null, notificationParagraph(err.message || String(err)));
 			throw err;
 		});

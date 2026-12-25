@@ -230,17 +230,23 @@ download_file() {
 	url="$1"
 	destination="$2"
 
+	if command_exists curl; then
+		if curl -fsSL --connect-timeout 15 --max-time 120 -o "${destination}" "${url}"; then
+			return 0
+		fi
+		if command_exists wget; then
+			warn "curl download failed for ${url}, retrying with wget"
+		else
+			return 1
+		fi
+	fi
+
 	if command_exists wget; then
 		wget -O "${destination}" "${url}"
 		return 0
 	fi
 
-	if command_exists curl; then
-		curl -fsSL -o "${destination}" "${url}"
-		return 0
-	fi
-
-	die "wget or curl is required to download release assets"
+	die "curl or wget is required to download release assets"
 }
 
 run_service_if_present() {

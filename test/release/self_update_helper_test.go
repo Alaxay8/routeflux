@@ -104,6 +104,47 @@ func TestSelfUpdateHelperRunsCLIUpgradeWhenVersionDiffers(t *testing.T) {
 	}
 }
 
+func TestSelfUpdateHelperReportsErrorStatusOnStdoutWhenUpgradeFails(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := repoRoot(t)
+	helperPath := filepath.Join(repoRoot, "openwrt", "root", "usr", "libexec", "routeflux-self-update")
+	helperSource, err := os.ReadFile(helperPath)
+	if err != nil {
+		t.Fatalf("read helper: %v", err)
+	}
+
+	workDir := t.TempDir()
+	helperCopy := filepath.Join(workDir, "routeflux-self-update")
+	writeExecutable(t, helperCopy, string(helperSource))
+
+	routefluxStub := filepath.Join(workDir, "routeflux")
+	writeExecutable(t, routefluxStub, "#!/bin/sh\nset -eu\nif [ \"${1:-}\" = \"--upgrade\" ]; then\n\techo \"download latest installer: connection timed out\" >&2\n\texit 1\nfi\nprintf '{\"version\":\"0.1.10\",\"commit\":\"abc1234\",\"build_date\":\"2026-11-11T16:53:55Z\"}\\n'\n")
+
+	wgetStub := filepath.Join(workDir, "wget")
+	writeExecutable(t, wgetStub, "#!/bin/sh\nset -eu\nprintf '{\"tag_name\":\"v0.1.11\"}\\n'\n")
+
+	cmd := exec.Command("sh", helperCopy)
+	cmd.Env = append(os.Environ(),
+		"ROUTEFLUX_BINARY="+routefluxStub,
+		"ROUTEFLUX_WGET="+wgetStub,
+		"ROUTEFLUX_RELEASES_API=https://example.invalid/releases/latest",
+	)
+	var stdoutBuf, stderrBuf strings.Builder
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+
+	if err := cmd.Run(); err == nil {
+		t.Fatalf("expected non-zero exit when upgrade fails, got stdout:\n%s", stdoutBuf.String())
+	}
+	if !strings.Contains(stdoutBuf.String(), "ROUTEFLUX_SELF_UPDATE_STATUS=error") {
+		t.Fatalf("expected error status marker on stdout, got stdout=%q stderr=%q", stdoutBuf.String(), stderrBuf.String())
+	}
+	if !strings.Contains(stdoutBuf.String(), "connection timed out") {
+		t.Fatalf("expected error detail on stdout, got stdout=%q", stdoutBuf.String())
+	}
+}
+
 func runSelfUpdateHelper(t *testing.T, helperPath string, env map[string]string) (string, string, error) {
 	t.Helper()
 

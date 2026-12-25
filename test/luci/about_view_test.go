@@ -112,6 +112,8 @@ func TestAboutViewFormatsBuildDateAndSimplifiesWhatsNew(t *testing.T) {
 		"Safer Configuration Updates",
 		"Supervised Xray Recovery",
 		"Highlights of this RouteFlux release.",
+		"if (status !== 'updated' && status !== 'up-to-date')",
+		"ui.showModal(_('Updating RouteFlux')",
 		"routeflux-about-update-card-docs",
 		"About intentionally keeps destructive maintenance actions out of LuCI.",
 	} {

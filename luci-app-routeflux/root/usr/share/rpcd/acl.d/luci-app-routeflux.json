@@ -2,6 +2,7 @@
 	"luci-app-routeflux": {
 		"description": "Grant access to RouteFlux status and control",
 		"read": {
+			"cgi-io": [ "exec" ],
 			"ubus": { "network.interface.lan": [ "status" ] },
 			"file": {
 				"/usr/bin/routeflux --json version": [ "exec" ],

@@ -16,6 +16,10 @@ func TestUpgradeFlagRunsLatestInstaller(t *testing.T) {
 	shLog := filepath.Join(binDir, "sh.log")
 	installerPath := filepath.Join(binDir, "routeflux-install.sh")
 
+	writeExecutableScript(t, filepath.Join(binDir, "curl"), `#!/bin/sh
+echo "curl unavailable in test" >&2
+exit 1
+`)
 	writeExecutableScript(t, filepath.Join(binDir, "wget"), fmt.Sprintf(`#!/bin/sh
 set -eu
 log=%q
@@ -96,6 +100,10 @@ func TestUpgradeFlagJSONOutputsStructuredResult(t *testing.T) {
 	binDir := t.TempDir()
 	installerPath := filepath.Join(binDir, "routeflux-install.sh")
 
+	writeExecutableScript(t, filepath.Join(binDir, "curl"), `#!/bin/sh
+echo "curl unavailable in test" >&2
+exit 1
+`)
 	writeExecutableScript(t, filepath.Join(binDir, "wget"), `#!/bin/sh
 set -eu
 out=""
@@ -160,6 +168,83 @@ printf 'install ok\n'
 	}
 	if !strings.Contains(result.InstallOutput, "install ok") {
 		t.Fatalf("unexpected install output: %+v", result)
+	}
+}
+
+func TestUpgradeFlagPrefersCurlWhenAvailable(t *testing.T) {
+	binDir := t.TempDir()
+	curlLog := filepath.Join(binDir, "curl.log")
+	installerPath := filepath.Join(binDir, "routeflux-install.sh")
+
+	writeExecutableScript(t, filepath.Join(binDir, "curl"), fmt.Sprintf(`#!/bin/sh
+set -eu
+log=%q
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		-o)
+			out="$2"
+			shift 2
+			;;
+		--connect-timeout|--max-time)
+			shift 2
+			;;
+		-*)
+			shift
+			;;
+		*)
+			url="$1"
+			shift
+			;;
+	esac
+done
+printf 'out=%%s\nurl=%%s\n' "$out" "$url" > "$log"
+cat > "$out" <<'EOF'
+#!/bin/sh
+printf 'curl installer payload\n'
+EOF
+chmod 0755 "$out"
+`, curlLog))
+	writeExecutableScript(t, filepath.Join(binDir, "wget"), `#!/bin/sh
+echo "wget should not be called when curl succeeds" >&2
+exit 1
+`)
+	writeExecutableScript(t, filepath.Join(binDir, "sh"), `#!/bin/sh
+set -eu
+printf 'install ok via curl\n'
+`)
+
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	prevInstallerPath := routefluxUpgradeInstallerPath
+	routefluxUpgradeInstallerPath = installerPath
+	t.Cleanup(func() {
+		routefluxUpgradeInstallerPath = prevInstallerPath
+	})
+
+	cmd := newRootCmd()
+	stdout := new(bytes.Buffer)
+	stderr := new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	cmd.SetArgs([]string{"--upgrade"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute upgrade flag with curl: %v", err)
+	}
+
+	curlData, err := os.ReadFile(curlLog)
+	if err != nil {
+		t.Fatalf("read curl log: %v", err)
+	}
+	for _, want := range []string{
+		"out=" + installerPath,
+		"url=" + routefluxLatestInstallScriptURL,
+	} {
+		if !strings.Contains(string(curlData), want) {
+			t.Fatalf("curl log missing %q\n%s", want, curlData)
+		}
 	}
 }
 
